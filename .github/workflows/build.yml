@@ -1,0 +1,47 @@
+name: Build watch app
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Unzip the uploaded app
+        run: |
+          mkdir -p src
+          unzip -oq "$(ls *.zip | head -1)" -d src
+          M=$(find src -name manifest.xml | head -1)
+          echo "SRC=$(dirname "$M")" >> "$GITHUB_ENV"
+
+      - name: Make a signing key
+        run: |
+          openssl genrsa -out developer_key.pem 4096
+          openssl pkcs8 -topk8 -inform PEM -outform DER -in developer_key.pem -out developer_key.der -nocrypt
+
+      - name: Build with the Connect IQ tools
+        run: |
+          set -o pipefail
+          mkdir -p out
+          cat > job.sh <<'SH'
+          #!/bin/sh
+          MC=$(command -v monkeyc || find / -type f -name monkeyc -not -path '/proc/*' 2>/dev/null | head -1)
+          echo "compiler: $MC"
+          cd "$1" || exit 1
+          "$MC" -e -r -f monkey.jungle -o /work/out/StreetRideWatch.iq -y /work/developer_key.der -w || exit 1
+          "$MC" -d fenix7x -f monkey.jungle -o /work/out/StreetRideWatch.prg -y /work/developer_key.der -w
+          ls -la /work/out
+          SH
+          chmod +x job.sh
+          docker run --rm --user root --entrypoint /bin/sh -v "$PWD":/work \
+            ghcr.io/matco/connectiq-tester:latest /work/job.sh "/work/$SRC" 2>&1 | tee out/build.log
+
+      - name: Keep the result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: StreetRideWatch
+          path: out/
